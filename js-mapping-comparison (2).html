@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Same map, three libraries: Leaflet vs OpenLayers vs MapLibre GL JS</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Leaflet 1.9.4 (latest stable) -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<!-- OpenLayers -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@10/ol.css">
+<script src="https://cdn.jsdelivr.net/npm/ol@10/dist/ol.js"></script>
+<!-- MapLibre GL JS -->
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #f5f5f3; color: #222; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 12px; color: #555; font-size: 14px; }
+  .controls { margin-bottom: 12px; font-size: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: #fff; border: 1px solid #ddd; border-radius: 6px; overflow: hidden; }
+  .panel h2 { font-size: 15px; margin: 0; padding: 8px 10px; border-bottom: 1px solid #eee; }
+  .panel h2 span { font-weight: normal; color: #777; font-size: 12px; }
+  .map { height: 420px; }
+  .note { font-size: 12px; color: #666; padding: 6px 10px; border-top: 1px solid #eee; }
+</style>
+</head>
+<body>
+<h1>Same map, three libraries</h1>
+<p class="sub">One Toronto point dataset drawn in Leaflet, OpenLayers and MapLibre GL JS, with an Esri World Street Map basemap, circle markers and click popups.</p>
+<div class="controls">
+  Optional: load your own GeoJSON points:
+  <input type="file" id="file" accept=".geojson,.json">
+  <span id="status"></span>
+</div>
+
+<div class="grid">
+  <div class="panel"><h2>Leaflet <span>raster tiles, DOM/SVG markers</span></h2><div id="leaflet" class="map"></div>
+    <div class="note">Code pattern: L.map() → L.tileLayer() → L.geoJSON()</div></div>
+  <div class="panel"><h2>OpenLayers <span>canvas, full projection support</span></h2><div id="ol" class="map"></div>
+    <div class="note">Code pattern: ol.Map → layers[] → VectorSource + Style</div></div>
+  <div class="panel"><h2>MapLibre GL JS <span>WebGL, style-spec layers</span></h2><div id="maplibre" class="map"></div>
+    <div class="note">Code pattern: new Map({style}) → addSource() → addLayer({paint})</div></div>
+</div>
+
+<script>
+// Sample dataset: a few Toronto locations (replace with your own GeoJSON via the file picker)
+let data = {
+  type: "FeatureCollection",
+  features: [
+    ["Yonge & Dundas", -79.3807, 43.6561],
+    ["Union Station", -79.3806, 43.6453],
+    ["Bloor & Spadina", -79.4036, 43.6672],
+    ["Queen & Bathurst", -79.4036, 43.6476],
+    ["Danforth & Pape", -79.3445, 43.6789],
+    ["Yonge & Eglinton", -79.3985, 43.7064],
+    ["Kennedy Station", -79.2637, 43.7323],
+    ["Finch & Keele", -79.4917, 43.7637]
+  ].map(([name, lon, lat]) => ({
+    type: "Feature",
+    properties: { name },
+    geometry: { type: "Point", coordinates: [lon, lat] }
+  }))
+};
+const CENTER = [-79.39, 43.70], ZOOM = 10.5, COLOR = "#c0392b";
+// Esri World Street Map basemap (no API key needed). OSM blocked pages opened from disk; CARTO now needs a key.
+const TILE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
+const ATTR = "Tiles © Esri";
+const label = p => p.name || p.NEIGHBOURHOOD_158 || p.STREET1 || JSON.stringify(p).slice(0, 120);
+
+// ---------- Leaflet ----------
+const lmap = L.map("leaflet").setView([CENTER[1], CENTER[0]], ZOOM);
+L.tileLayer(TILE_URL, { maxZoom: 18, attribution: ATTR }).addTo(lmap);
+let lLayer;
+function drawLeaflet() {
+  if (lLayer) lLayer.remove();
+  lLayer = L.geoJSON(data, {
+    pointToLayer: (f, ll) => L.circleMarker(ll, { radius: 6, color: "#fff", weight: 1, fillColor: COLOR, fillOpacity: 0.85 }),
+    onEachFeature: (f, layer) => layer.bindPopup(label(f.properties))
+  }).addTo(lmap);
+}
+
+// ---------- OpenLayers ----------
+const olSource = new ol.source.Vector();
+const omap = new ol.Map({
+  target: "ol",
+  layers: [
+    new ol.layer.Tile({ source: new ol.source.XYZ({ url: TILE_URL, attributions: ATTR, maxZoom: 18 }) }),
+    new ol.layer.Vector({
+      source: olSource,
+      style: new ol.style.Style({ image: new ol.style.Circle({
+        radius: 6, fill: new ol.style.Fill({ color: COLOR }), stroke: new ol.style.Stroke({ color: "#fff", width: 1 }) }) })
+    })
+  ],
+  view: new ol.View({ center: ol.proj.fromLonLat(CENTER), zoom: ZOOM })
+});
+const popEl = document.createElement("div");
+popEl.style.cssText = "background:#fff;padding:4px 8px;border:1px solid #999;border-radius:4px;font-size:12px;white-space:nowrap";
+const olPopup = new ol.Overlay({ element: popEl, offset: [8, -8] });
+omap.addOverlay(olPopup);
+omap.on("singleclick", e => {
+  const f = omap.forEachFeatureAtPixel(e.pixel, f => f);
+  if (f) { popEl.textContent = label(f.getProperties()); olPopup.setPosition(e.coordinate); }
+  else olPopup.setPosition(undefined);
+});
+function drawOL() {
+  olSource.clear();
+  olSource.addFeatures(new ol.format.GeoJSON().readFeatures(data, { featureProjection: "EPSG:3857" }));
+}
+
+// ---------- MapLibre GL JS ----------
+const mmap = new maplibregl.Map({
+  container: "maplibre",
+  style: { version: 8,
+    sources: { osm: { type: "raster", tiles: [TILE_URL], tileSize: 256, maxzoom: 18, attribution: ATTR } },
+    layers: [{ id: "osm", type: "raster", source: "osm" }] },
+  center: CENTER, zoom: ZOOM - 1
+});
+mmap.addControl(new maplibregl.NavigationControl());
+function drawML() {
+  if (mmap.getSource("pts")) { mmap.getSource("pts").setData(data); return; }
+  mmap.addSource("pts", { type: "geojson", data });
+  mmap.addLayer({ id: "pts", type: "circle", source: "pts",
+    paint: { "circle-radius": 6, "circle-color": COLOR, "circle-stroke-color": "#fff", "circle-stroke-width": 1, "circle-opacity": 0.85 } });
+  mmap.on("click", "pts", e => new maplibregl.Popup().setLngLat(e.lngLat).setText(label(e.features[0].properties)).addTo(mmap));
+  mmap.on("mouseenter", "pts", () => mmap.getCanvas().style.cursor = "pointer");
+  mmap.on("mouseleave", "pts", () => mmap.getCanvas().style.cursor = "");
+}
+
+function drawAll() {
+  try { drawLeaflet(); } catch (e) { console.error("Leaflet:", e); }
+  try { drawOL(); } catch (e) { console.error("OpenLayers:", e); }
+  try { mmap.loaded() ? drawML() : mmap.once("load", drawML); } catch (e) { console.error("MapLibre:", e); }
+}
+drawAll();
+
+// ---------- Load your own GeoJSON ----------
+document.getElementById("file").addEventListener("change", async e => {
+  const file = e.target.files[0]; if (!file) return;
+  try {
+    data = JSON.parse(await file.text());
+    drawAll();
+    lmap.fitBounds(lLayer.getBounds());
+    document.getElementById("status").textContent = `Loaded ${data.features.length} features.`;
+  } catch (err) { document.getElementById("status").textContent = "Could not read that file: " + err.message; }
+});
+</script>
+</body>
+</html>
